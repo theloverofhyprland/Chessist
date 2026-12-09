@@ -173,6 +173,13 @@ class Bridge {
     this._send({ type: 'engine-start', path })
   }
 
+  // Ask Stockfish to analyse a position supplied by Electron itself (screen
+  // capture), without a browser extension in the loop. Results come back
+  // through the normal onEval callback.
+  evaluateFen(fen, depth = 18, multiPv = 3) {
+    return this._send({ type: 'evaluate-fen', fen, depth, multiPv })
+  }
+
   async killEngine() {
     this.enginePath = null
     const worker = this.worker
