@@ -1,0 +1,10 @@
+# Chessist screen-capture recognizer.
+# Install with: pip install -r python/requirements.txt
+#
+# chessimg2pos is the primary screenshot-to-position model. OpenCV provides a
+# fallback that detects and perspective-corrects a board before retrying the
+# model. opencv-python-headless is intentional: the sidecar needs no GUI.
+chessimg2pos>=0.2.0
+pillow>=10.0.0
+numpy>=1.24.0
+opencv-python-headless>=4.8.0
