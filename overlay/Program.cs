@@ -52,6 +52,10 @@ namespace ChessistEngine
         [DataMember(Name = "offsetX")]      public int         OffsetX;
         [DataMember(Name = "offsetY")]      public int         OffsetY;
 
+        // Absolute screen mode: ViewX/ViewY are physical screen pixels and the overlay
+        // is drawn regardless of which window is in the foreground (screen-capture source).
+        [DataMember(Name = "absolute")]     public bool        Absolute;
+
         // Engine control fields (type != null → engine message, not overlay update)
         [DataMember(Name = "type",    EmitDefaultValue = false)] public string? Type;
         [DataMember(Name = "fen",     EmitDefaultValue = false)] public string? Fen;
@@ -253,14 +257,19 @@ namespace ChessistEngine
 
             IntPtr fg = GetForegroundWindow();
             if (fg != _lastFgWnd) { _lastFgWnd = fg; _lastFgIsBrowser = IsActualBrowser(fg); }
-            if (!_lastFgIsBrowser) { Blank(); return; }
 
-            if (_cachedRenderWnd == IntPtr.Zero || !IsWindow(_cachedRenderWnd))
-                _cachedRenderWnd = FindRenderWidget(fg);
+            // Absolute (screen-capture) mode draws over any window, e.g. a Roblox client.
+            // Browser mode keeps the original behaviour: only draw over a browser window.
+            if (!_state.Absolute && !_lastFgIsBrowser) { Blank(); return; }
 
             var origin = new POINT { X = 0, Y = 0 };
-            if (_cachedRenderWnd != IntPtr.Zero)
-                ClientToScreen(_cachedRenderWnd, ref origin);
+            if (!_state.Absolute)
+            {
+                if (_cachedRenderWnd == IntPtr.Zero || !IsWindow(_cachedRenderWnd))
+                    _cachedRenderWnd = FindRenderWidget(fg);
+                if (_cachedRenderWnd != IntPtr.Zero)
+                    ClientToScreen(_cachedRenderWnd, ref origin);
+            }
 
             bool moved = origin.X != _lastOrigin.X || origin.Y != _lastOrigin.Y;
             if (!moved && !_stateDirty) return;
@@ -269,7 +278,7 @@ namespace ChessistEngine
             _stateDirty  = false;
 
             if (DebugLog.Enabled)
-                Console.WriteLine($"  [redraw] render=0x{_cachedRenderWnd.ToInt64():X}  origin=({origin.X},{origin.Y})  view=({_state.ViewX:F1},{_state.ViewY:F1})  w={_state.Width:F0}  dpr={_state.Dpr:F2}");
+                Console.WriteLine($"  [redraw] render=0x{_cachedRenderWnd.ToInt64():X}  origin=({origin.X},{origin.Y})  view=({_state.ViewX:F1},{_state.ViewY:F1})  w={_state.Width:F0}  dpr={_state.Dpr:F2}  abs={_state.Absolute}");
 
             double dpr  = _state.Dpr > 0 ? _state.Dpr : 1.0;
             int physX = origin.X + (int)Math.Round((_state.ViewX + (_manualMap ? _manualOffsetX : 0)) * dpr);
