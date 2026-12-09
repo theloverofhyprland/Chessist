@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('chessist', {
   applyUpdate: (expectedTag) => ipcRenderer.invoke('update:apply', expectedTag),
   getBeta: () => ipcRenderer.invoke('update:get-beta'),
   setBeta: (beta) => ipcRenderer.invoke('update:set-beta', beta),
+  getScreenCapture: () => ipcRenderer.invoke('img2pos:get'),
+  setScreenCapture: (on) => ipcRenderer.invoke('img2pos:set', on),
   onUpdateLog: (cb) => {
     const h = (_e, line) => cb(line)
     ipcRenderer.on('update:log', h)
