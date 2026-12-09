@@ -8,6 +8,7 @@ const { Bridge } = require('./wsserver')
 const { PerformanceCheck } = require('./performance-check')
 const { Diagnostics } = require('./diagnostics')
 const { configurePortableData } = require('./portable')
+const { attachImg2Pos } = require('./img2pos-wire')
 const updater = require('./updater')
 
 // --prod (or CHESSIST_PROD=1) forces production mode when running unpacked from
@@ -18,6 +19,8 @@ const isDev = !app.isPackaged && !forceProd
 let mainWindow = null
 let overlay = null
 let bridge = null
+let img2pos = null
+let img2posEnabled = false
 let stockfishTask = null
 let updateInProgress = false
 let quitting = false
@@ -93,6 +96,7 @@ const componentStatus = {
   chessConnected: false,       // a chess tab (content script) is active
   chessSite: null,             // 'Chess.com' | 'Lichess' when a chess tab is active
   wsError: null,
+  img2posOk: false,            // screen-capture recognizer sidecar is running
   message: '',
 }
 
@@ -158,7 +162,11 @@ function startSubsystems() {
       firefox: readExtensionVersion(firefoxDir()),
     },
     onPosition: (data) => sendToRenderer('position', data),
-    onEval: (data) => sendToRenderer('eval', data),
+    onEval: (data) => {
+      sendToRenderer('eval', data)
+      // Screen-capture mode draws its own overlay from engine results.
+      if (img2posEnabled) img2pos?.handleEval(data)
+    },
     onAutoMoveStatus: (data) => {
       if (data) diagnostics.record({ event: 'move_outcome', state: data.state })
       sendToRenderer('auto-move-status', data)
@@ -167,6 +175,13 @@ function startSubsystems() {
     onEngineStatus: updateStockfishStatus,
     onDiagnostic: data => diagnostics.record(data),
     diagnosticsEnabled: diagnostics.enabled,
+  })
+  img2pos = attachImg2Pos({
+    isDev,
+    resourcesPath: process.resourcesPath,
+    bridge,
+    overlay,
+    getSettings: () => gameSettings,
   })
   bridge.start().catch(() => {}) // The bridge reports startup failures through component status.
   overlay.start()
@@ -297,6 +312,17 @@ function registerIpc() {
   ipcMain.handle('extension:firefox-path', () => firefoxDir())
   ipcMain.handle('extension:firefox-reveal', () => { try { return shell.openPath(firefoxDir()) } catch { return '' } })
   ipcMain.handle('clipboard:write', (_e, text) => { try { clipboard.writeText(String(text)) } catch {} })
+  // Screen-capture recognizer (chessimg2pos): reads any visible board, incl. games.
+  ipcMain.handle('img2pos:get', () => img2posEnabled)
+  ipcMain.handle('img2pos:set', (event, on) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || typeof on !== 'boolean') {
+      throw new Error('Could not change screen capture.')
+    }
+    if (!img2pos) throw new Error('Screen capture is not ready yet.')
+    img2posEnabled = on
+    if (on) img2pos.enable(); else img2pos.disable()
+    return img2posEnabled
+  })
   ipcMain.handle('app:toggle-devtools', () => {
     const wc = mainWindow?.webContents
     if (!wc || wc.isDestroyed()) return false
@@ -362,6 +388,7 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   if (quitting) return
   quitting = true
+  img2pos?.kill()
   overlay?.kill()
   Promise.resolve(bridge?.stop()).catch(error => {
     console.error('Could not stop the local service:', error)

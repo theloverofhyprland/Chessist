@@ -1,102 +1,49 @@
-# chessimg2pos integration: status and remaining patches
+# chessimg2pos integration
 
-Branch: `feature/screen-capture-img2pos`. NOT built or run end-to-end yet. Treat as a draft.
+Screen-capture recognition lets the overlay read a board that is not on chess.com or lichess (another site, a desktop app, a game such as Roblox).
 
-## Added in this branch
+## Status
 
-- `python/fen_server.py`: JSON-lines screenshot-to-FEN sidecar.
-- `python/fallback_cv.py`: OpenCV fallback. It locates a board-like quadrilateral, corrects perspective, and retries chessimg2pos on the clean crop.
-- `python/test_fallback_cv.py`: synthetic perspective-board and blank-frame tests.
-- `python/requirements.txt`: chessimg2pos, Pillow, NumPy and headless OpenCV.
-- `electron/img2pos.js`: spawns the sidecar, polls the screen, ignores low-confidence and unchanged frames.
-- `electron/img2pos-wire.js`: screen capture, eval-to-arrows/eval bar, overlay message.
+Wired into the app on branch `feature/wire-img2pos`. CI compiles it, but nobody has run it end to end yet. Treat it as experimental.
 
-## Recognition order
+## How it works
 
-1. Run chessimg2pos on the complete captured frame.
-2. Accept it when it returns a FEN and confidence is at least `0.55`.
-3. Otherwise use OpenCV to find the most board-like quadrilateral, perspective-warp it to 768x768, and run chessimg2pos again.
-4. Return `recognizer: "opencv-perspective-fallback"` and `fallback_board_score` when fallback wins.
-5. If fallback fails but the primary returned a low-confidence FEN, preserve that result; Electron's existing confidence filter rejects it.
+1. `electron/img2pos-wire.js` captures the primary monitor with Electron's `desktopCapturer`.
+2. `electron/img2pos.js` sends the frame to `python/fen_server.py` (JSON lines over stdin/stdout).
+3. The sidecar runs chessimg2pos on the full frame. If it fails or confidence is below `0.55`, `python/fallback_cv.py` finds a board-like quadrilateral with OpenCV, corrects perspective, and retries.
+4. Electron sends the FEN to Stockfish with `Bridge.evaluateFen()` (`evaluate-fen` command in `electron/bun-ws-worker.cjs`).
+5. `handleEval` draws arrows and an eval bar through the overlay in `absolute` mode (`overlay/Program.cs`), which draws over any foreground window, not only browsers.
 
-Set `CHESSIST_CV_FALLBACK_CONFIDENCE` to change the server-side fallback threshold. This fallback improves board localisation and perspective handling. It is not an independent piece OCR model, so unusual Roblox piece models can still be misclassified.
+The overlay window is excluded from screen capture (`WDA_EXCLUDEFROMCAPTURE`), so it does not read its own arrows.
 
-## Still to apply to existing application files
+## Turning it on
 
-### 1. `electron/bun-ws-worker.cjs`: let Electron send a FEN to Stockfish
+The renderer API is `window.chessist.setScreenCapture(true | false)` and `getScreenCapture()`. There is no button in the UI yet. Until one is added, toggle it from DevTools (`window.chessist.setScreenCapture(true)`).
 
-In the `input.on('line', ...)` switch add:
+## Requirements
 
-```js
-case 'evaluate-fen':
-  if (validFen(command.fen) && validSearchSetting(command.depth, 30) && validSearchSetting(command.multiPv, 3)) {
-    engine.evaluate(command.fen, command.depth, command.multiPv, false)
-  }
-  break
-```
-
-### 2. `electron/wsserver.js`: add a Bridge method
-
-```js
-evaluateFen(fen, depth = 18, multiPv = 3) {
-  this._send({ type: 'evaluate-fen', fen, depth, multiPv })
-}
-```
-
-### 3. `overlay/Program.cs`: absolute screen mode
-
-In `WsMsg` add:
-
-```csharp
-[DataMember(Name = "absolute")] public bool Absolute;
-```
-
-In `Redraw()` replace the browser check and origin lookup with:
-
-```csharp
-IntPtr fg = GetForegroundWindow();
-if (fg != _lastFgWnd) { _lastFgWnd = fg; _lastFgIsBrowser = IsActualBrowser(fg); }
-if (!_state.Absolute && !_lastFgIsBrowser) { Blank(); return; }
-
-var origin = new POINT { X = 0, Y = 0 };
-if (!_state.Absolute)
-{
-    if (_cachedRenderWnd == IntPtr.Zero || !IsWindow(_cachedRenderWnd))
-        _cachedRenderWnd = FindRenderWidget(fg);
-    if (_cachedRenderWnd != IntPtr.Zero) ClientToScreen(_cachedRenderWnd, ref origin);
-}
-```
-
-The overlay is already excluded from screen capture (`WDA_EXCLUDEFROMCAPTURE`), so it will not read its own arrows.
-
-### 4. `electron/main.js` and `electron/preload.js`
-
-```js
-const { attachImg2Pos } = require('./img2pos-wire')
-// after bridge and overlay exist:
-const img2pos = attachImg2Pos({ isDev, resourcesPath: process.resourcesPath, bridge, overlay, getSettings: () => gameSettings })
-// inside the existing Bridge onEval callback:
-img2pos.handleEval(data)
-// expose a toggle:
-ipcMain.handle('img2pos:set', (_e, on) => on ? img2pos.enable() : img2pos.disable())
-```
-
-In `preload.js` expose `setScreenCapture: (on) => ipcRenderer.invoke('img2pos:set', on)`.
-
-## Local checks
+Python 3 must be installed and on PATH. Packaged builds ship the `.py` files but not a Python runtime:
 
 ```powershell
 clear-host
 python -m pip install -r python/requirements.txt
-python -m unittest python/test_fallback_cv.py
+```
+
+## Local checks
+
+Run the test from inside the `python` folder so the `fallback_cv` import resolves:
+
+```powershell
+clear-host
+cd python
+python -m unittest test_fallback_cv
 ```
 
 ## Known limits
 
-- Side to move is not visible in a single picture. `Img2Pos` assumes White until `setTurn` is called.
-- The fallback corrects perspective but still relies on chessimg2pos to classify pieces.
-- Roblox custom 3D figures may need a separate trained classifier and labelled screenshots.
-- Arrows currently use a bounding box, so the overlay mapping itself still ignores perspective.
+- Side to move is not visible in one picture. `Img2Pos` assumes White until `setTurn` is called.
+- The fallback fixes board localisation and perspective. It does not replace the piece classifier, so unusual Roblox piece models can be misread. They may need a trained classifier and labelled screenshots.
+- Arrows use a bounding box, so the overlay ignores perspective. An angled 3D board is drawn slightly off.
 - Only the primary monitor is captured.
-- Python 3 is required. Dependencies and model weights make the packaged application substantially larger.
+- Castling rights and en passant are sent as `-`.
 - Engine help against humans can violate a platform's rules and lead to account penalties.

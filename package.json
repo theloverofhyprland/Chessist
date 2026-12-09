@@ -43,7 +43,8 @@
       { "from": "extension", "to": "extension" },
       { "from": "firefox", "to": "firefox" },
       { "from": "release/bun-ws-worker.exe", "to": "bun-ws-worker.exe" },
-      { "from": "build/bun-runtime-notices.md", "to": "bun-runtime-notices.md" }
+      { "from": "build/bun-runtime-notices.md", "to": "bun-runtime-notices.md" },
+      { "from": "python", "to": "python", "filter": ["fen_server.py", "fallback_cv.py", "requirements.txt"] }
     ],
     "win": { "target": "nsis", "icon": "build/icon.ico" },
     "nsis": { "artifactName": "Chessist Setup ${version}-${arch}.${ext}" },

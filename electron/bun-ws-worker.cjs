@@ -359,6 +359,13 @@ input.on('line', (line) => {
         report({ type: 'engine-status', data })
       }
       break
+    // The Electron process sends this on behalf of the img2pos screen-capture
+    // recognizer (no browser extension round-trip involved).
+    case 'evaluate-fen':
+      if (validFen(command.fen) && validSearchSetting(command.depth, 30) && validSearchSetting(command.multiPv, 3)) {
+        engine.evaluate(command.fen, command.depth, command.multiPv, false)
+      }
+      break
     case 'engine-kill':
       stopEngines('Stockfish is restarting.').then(
         () => report({ type: 'result', requestId: command.requestId, ok: true }),
